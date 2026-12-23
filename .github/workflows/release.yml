@@ -1,0 +1,137 @@
+name: Build & Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build/publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses & ensure SDK 37 / Build-Tools 36
+        run: |
+          SDK_MANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MANAGER" --licenses > /dev/null
+          "$SDK_MANAGER" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Verify zero GMS / Firebase / Billing / ML Kit dependencies
+        run: |
+          set -euo pipefail
+          if ./gradlew app:dependencies --configuration releaseRuntimeClasspath | grep -iE 'play-services|firebase|billing|mlkit|com\.google\.android\.gms'; then
+            echo "::error::Forbidden GMS/telemetry dependency found in releaseRuntimeClasspath"
+            exit 1
+          fi
+          echo "OK: zero GMS/telemetry dependencies."
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build R8 release APK
+        run: ./gradlew assembleRelease
+
+      - name: Verify signing secrets are configured
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required repository secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Sign & verify release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/framecraft-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_APK="$RUNNER_TEMP/FrameCraft-${RELEASE_TAG}.apk"
+          APKSIGNER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0/apksigner"
+
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "env:KEYSTORE_PASSWORD" \
+            --key-pass "env:KEY_PASSWORD" \
+            --out "$SIGNED_APK" \
+            "$UNSIGNED_APK"
+
+          "$APKSIGNER" verify --verbose "$SIGNED_APK"
+
+          (cd "$RUNNER_TEMP" && sha256sum "FrameCraft-${RELEASE_TAG}.apk" > "FrameCraft-${RELEASE_TAG}.apk.sha256")
+          echo "SIGNED_APK=$SIGNED_APK" >> "$GITHUB_ENV"
+          echo "SHA256_FILE=$RUNNER_TEMP/FrameCraft-${RELEASE_TAG}.apk.sha256" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/FrameCraft-${RELEASE_TAG}.apk.sha256"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/framecraft-release.jks"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CHECKSUM="$(cut -d ' ' -f 1 "$SHA256_FILE")"
+          NOTES="$(cat <<EOF
+          Signed R8 release APK for **FrameCraft ${RELEASE_TAG}** (\`Apache-2.0\`, zero GMS, \`Android 13+\` / \`minSdk 33\`).
+
+          - **SHA-256:** \`${CHECKSUM}\`
+          - Works 100% offline (Draw-to-Zoom, IMU lock-on, manual controls, pose guides, AGSL darkroom, \`.cube\` LUTs, frames, contact sheets).
+          - Optional \`✦\` AI Scan uses your own BYOK key (encrypted on-device with DataStore + Tink; EXIF/GPS stripped before upload).
+          - Direct sideloaded APKs show Android's normal *"Install unknown apps"* prompt.
+          EOF
+          )"
+
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$SIGNED_APK" "$SHA256_FILE" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$SIGNED_APK" "$SHA256_FILE" \
+              --title "FrameCraft ${RELEASE_TAG}" \
+              --notes "$NOTES" \
+              --generate-notes
+          fi

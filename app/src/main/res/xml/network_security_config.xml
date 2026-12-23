@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Strict HTTPS only by default. For local Ollama/LM Studio, prefer Tailscale Serve HTTPS. -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

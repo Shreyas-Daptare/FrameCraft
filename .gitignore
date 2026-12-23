@@ -1,0 +1,37 @@
+# Gradle / Android Studio
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+*/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing & Secrets (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+_env.md
+google-services.json
+
+# Python / Benchmark outputs
+tools/bbox_bench/out/
+tools/bbox_bench/__pycache__/
+*.pyc
+.venv/
+
+# Misc
+*.log
+tmp/
+AGENTS.md

@@ -1,0 +1,9 @@
+FrameCraft is a free, open-source (Apache-2.0), GMS-free Android camera and non-destructive darkroom app.
+
+Features:
+- Offline Draw-to-Zoom with IMU homography lock-on, horizon level, and haptic cues
+- Multi-provider Bring-Your-Own-Key (BYOK) AI framing (Gemini, NVIDIA Build, OpenRouter, OpenAI, Claude, custom/Ollama) encrypted locally with DataStore + Tink
+- Dynamic Camera2Interop manual exposure ruler dial (EV, Shutter, ISO, WB, Focus)
+- Pose guide overlay with 18 original procedural silhouettes and Copy a Photo import
+- Real-time AGSL film looks, custom .cube 3D LUT import, retro LED date stamp, Specs EXIF mats
+- Non-destructive Room recipe persistence and dark film-strip Contact Sheet export

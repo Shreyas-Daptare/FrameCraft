@@ -1,0 +1,7 @@
+Initial v0.1.0 release:
+- Offline Draw-to-Zoom & 3D IMU homography tracking
+- BYOK vision AI scan with DataStore + Tink encrypted vault
+- Dynamic manual exposure ruler dial (EV/SS/ISO/WB/MF)
+- PoseGuideSheet (Solo/Couples/Friends + Copy a Photo)
+- AGSL darkroom editor, Specs EXIF mat, retro LED date stamp
+- Non-destructive Room recipe persistence & Contact Sheet export
