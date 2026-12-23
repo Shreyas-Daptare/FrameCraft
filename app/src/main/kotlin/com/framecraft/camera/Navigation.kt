@@ -20,6 +20,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.framecraft.camera.ui.editor.DevelopEditorScreen
 import com.framecraft.camera.ui.library.LibraryScreen
+import com.framecraft.camera.ui.settings.AppSettingsScreen
 import com.framecraft.camera.ui.settings.SettingsScreen
 import com.framecraft.camera.ui.viewfinder.ViewfinderScreen
 import com.framecraft.core.ai.CredentialVault
@@ -111,7 +112,8 @@ fun MainNavigation() {
                         }.getOrNull()
                         backStack.add(DevelopRoute)
                     },
-                    onOpenSettings = { backStack.add(SettingsRoute) },
+                    onOpenAiProviders = { backStack.add(SettingsRoute) },
+                    onOpenSettings = { backStack.add(AppSettingsRoute) },
                     onOpenLibrary = { backStack.add(LibraryRoute) },
                 )
             }
@@ -156,6 +158,13 @@ fun MainNavigation() {
                 SettingsScreen(
                     vault = vault,
                     onBack = { backStack.removeLastOrNull() },
+                )
+            }
+            entry<AppSettingsRoute> {
+                AppSettingsScreen(
+                    vault = vault,
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenAiProviders = { backStack.add(SettingsRoute) },
                 )
             }
             entry<LibraryRoute> {

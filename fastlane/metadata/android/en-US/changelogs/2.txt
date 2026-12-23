@@ -1,0 +1,5 @@
+v0.1.1:
+- Improved AI framing: crops scan frames to match active viewfinder aspect ratio (and front-camera mirror), editorial composition prompt with score ranking, exact aspect snapping, and multi-view switcher pill
+- Separated overflow menu into dedicated AI Providers and Settings screens
+- Added Settings screen (Grid, Shutter Sound, Haptics, Default RAW+JPEG, Self-Timer, Scan Resolution/Quality/Daily Limit, Default Frame Style)
+- Added About section with FrameCraft by Shreyas Daptare, repo links, and on-demand GitHub Releases update checker

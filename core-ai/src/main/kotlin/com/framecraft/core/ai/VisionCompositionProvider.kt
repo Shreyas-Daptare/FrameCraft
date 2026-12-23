@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 data class CompositionCrop(
     val label: String,
     @SerialName("aspect_ratio") val aspectRatio: String = "3:4",
+    @SerialName("why") val why: String = "",
+    val score: Int = 0,
     @SerialName("box_2d") val box2d: List<Int>, // [ymin, xmin, ymax, xmax] normalized 0..1000
     @SerialName("composition_rule") val compositionRule: String = "rule_of_thirds",
     @SerialName("recommended_lens") val recommendedLens: String = "1x",
@@ -16,6 +18,7 @@ data class CompositionCrop(
 
 @Serializable
 data class CompositionResponse(
+    @SerialName("scene_summary") val sceneSummary: String = "",
     val crops: List<CompositionCrop> = emptyList(),
 )
 
@@ -107,27 +110,41 @@ interface VisionCompositionProvider {
 }
 
 object ProviderCatalog {
-    const val SYSTEM_PROMPT = """You are an expert photography composition coach.
-Analyze the scene and propose 1 to 2 compelling tighter crop compositions inside the image.
+    const val SYSTEM_PROMPT = """You are an editorial photographer and visual director.
+Study the entire photograph carefully and find the BEST hidden compositions inside it — the shots a skilled photographer would zoom into and actually frame on their wall.
+
 Return STRICT JSON ONLY (no markdown fences, no commentary) matching:
 {
+  "scene_summary": "1 brief sentence describing the light, depth layers, and strongest visual area",
   "crops": [
     {
-      "label": "short subject title",
+      "label": "2-4 word poetic/clear shot title",
+      "why": "brief visual reason: light, framing, leading line, or mood",
+      "score": 88,
       "aspect_ratio": "3:4",
       "box_2d": [ymin, xmin, ymax, xmax],
-      "composition_rule": "rule_of_thirds | leading_lines | natural_framing | symmetry | negative_space",
-      "recommended_lens": "0.5x | 1x | 2x | 3x",
-      "confidence": 0.0,
-      "tip": "max 10 word coaching cue"
+      "composition_rule": "rule_of_thirds | leading_lines | natural_framing | symmetry | negative_space | telephoto_detail",
+      "recommended_lens": "1x | 2x | 3x",
+      "confidence": 0.9,
+      "tip": "max 8 word shooting cue"
     }
   ]
 }
-Rules:
-- box_2d uses normalized integers 0..1000 (origin top-left).
+
+Composition judgment rules:
+- Propose 2 to 3 DISTINCT frames ordered best-first (never duplicate the same crop):
+  1. The strongest hero view (a distant scenic pocket, illuminated subject, natural doorway/branch frame, or striking architecture).
+  2. An alternate tighter telephoto/detail frame OR a cleaner wide rule-of-thirds composition.
+- IGNORE boring clutter: never box random cables, bins, blank walls, messy desks/floors, parked cars, or awkward background objects just to pick something.
+- Favor light & shadow contrast, clean uncluttered backgrounds, leading lines, depth layers (foreground opening -> midground -> sky/horizon), human scale, and balanced color harmony.
+- Keep faces, heads, and key silhouettes cleanly inside the box with breathing room (no awkward edge cuts).
+
+Coordinate math rules (CRITICAL):
+- The input image is ALREADY cropped to match the target viewfinder aspect ratio.
+- Therefore, in normalized 0..1000 coordinates (origin top-left), a crop matching the viewfinder aspect ratio has EQUAL normalized width and height: (xmax - xmin) ≈ (ymax - ymin).
 - ymin < ymax and xmin < xmax.
-- Area between 6% and 88% of the frame.
-- Match the requested aspect ratio closely."""
+- Crop area must be between 8% and 78% of the frame (meaningfully tighter, not nearly full-frame and not a blurry speck).
+- Output "why" and "score" (0..100) BEFORE "box_2d"."""
 
     val FRAME_AI = ProviderDescriptor(
         id = "frame_ai",

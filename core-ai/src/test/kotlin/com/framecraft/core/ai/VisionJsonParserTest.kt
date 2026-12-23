@@ -58,7 +58,39 @@ class VisionJsonParserTest {
         val crops = VisionJsonParser.parseAndValidate(raw)
         assertEquals(1, crops.size)
         assertEquals(listOf(100, 100, 300, 250), crops[0].box2d)
-        assertTrue(ProviderCatalog.SYSTEM_PROMPT.contains("6% and 88%"))
+        assertTrue(ProviderCatalog.SYSTEM_PROMPT.contains("8% and 78%"))
+    }
+
+    @Test
+    fun parseAndValidate_ranksByScoreThenConfidenceAndSnapsAspect() {
+        val raw = """
+            {"scene_summary":"Coastal vista framed by dark foliage","crops":[
+              {"label":"Lower","score":71,"confidence":0.95,"box_2d":[100,100,600,600]},
+              {"label":"Hero Cove","why":"Leading surf line","score":92,"confidence":0.85,"box_2d":[200,150,550,450]},
+              {"label":"Tie","score":71,"confidence":0.99,"box_2d":[300,300,700,700]}
+            ]}
+        """.trimIndent()
+        val crops = VisionJsonParser.parseAndValidate(raw)
+        assertEquals(listOf("Hero Cove", "Tie", "Lower"), crops.map { it.label })
+
+        val snapped = VisionJsonParser.snapBoxToViewfinderAspect(listOf(200, 150, 550, 450))
+        val h = snapped[2] - snapped[0]
+        val w = snapped[3] - snapped[1]
+        assertEquals("Normalized box must be square to match pre-cropped viewfinder aspect", h, w)
+        assertTrue(snapped.all { it in 0..1000 })
+    }
+
+    @Test
+    fun frameSanitizer_centerCropMatchesTargetAspect() {
+        // 3000x4000 (3:4) cropped to 1:1 -> centered 3000x3000
+        val square = FrameSanitizer.computeCenterCropRect(3000, 4000, 1.0f)
+        assertEquals(listOf(0, 500, 3000, 3000), square.toList())
+
+        // 3000x4000 (3:4) cropped to 9:16 -> narrow center strip
+        val tall = FrameSanitizer.computeCenterCropRect(3000, 4000, 0.5625f)
+        assertEquals(2250, tall[2])
+        assertEquals(4000, tall[3])
+        assertEquals(375, tall[0])
     }
 
     @Test

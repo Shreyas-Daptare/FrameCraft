@@ -329,7 +329,7 @@ class GeminiNativeAdapter(
         }
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val url = "${descriptor.defaultBaseUrl.trimEnd('/')}/v1beta/models/$modelId:generateContent"
-        val userPrompt = "Suggest the best $aspectRatio tighter crop composition. Available lens stops: ${availableZoomStops.joinToString(", ")}."
+        val userPrompt = "This image is already cropped to $aspectRatio. Find 2–3 distinct, genuinely photogenic tighter frames inside it (best first), prioritizing light, framing layers, leading lines, and clean backgrounds over mundane clutter. Remember: in 0..1000 coordinates, keep (xmax - xmin) ≈ (ymax - ymin). Available lens stops: ${availableZoomStops.joinToString(", ")}."
         // Note: gemini-3.5+ rejects thinkingConfig.thinkingBudget=0 with HTTP 400 INVALID_ARGUMENT.
         val supportsZeroThinkingBudget = modelId.startsWith("gemini-2.5") || modelId.startsWith("gemini-3.1")
         val payload = buildJsonObject {
@@ -515,7 +515,7 @@ class OpenAICompatAdapter(
         }
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val endpoint = baseUrl.trimEnd('/') + "/chat/completions"
-        val userPrompt = "Suggest the best $aspectRatio tighter crop composition. Available lens stops: ${availableZoomStops.joinToString(", ")}."
+        val userPrompt = "This image is already cropped to $aspectRatio. Find 2–3 distinct, genuinely photogenic tighter frames inside it (best first), prioritizing light, framing layers, leading lines, and clean backgrounds over mundane clutter. Remember: in 0..1000 coordinates, keep (xmax - xmin) ≈ (ymax - ymin). Available lens stops: ${availableZoomStops.joinToString(", ")}."
         val normalizedModel = if (descriptor.id == "opencode_go") modelId.removePrefix("opencode-go/") else modelId
         val payload = buildJsonObject {
             put("model", normalizedModel)
@@ -681,7 +681,7 @@ class AnthropicMessagesAdapter(
             )
         }
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val userPrompt = "Suggest the best $aspectRatio tighter crop composition. Available lens stops: ${availableZoomStops.joinToString(", ")}."
+        val userPrompt = "This image is already cropped to $aspectRatio. Find 2–3 distinct, genuinely photogenic tighter frames inside it (best first), prioritizing light, framing layers, leading lines, and clean backgrounds over mundane clutter. Remember: in 0..1000 coordinates, keep (xmax - xmin) ≈ (ymax - ymin). Available lens stops: ${availableZoomStops.joinToString(", ")}."
         val payload = buildJsonObject {
             put("model", modelId)
             put("max_tokens", 1024)

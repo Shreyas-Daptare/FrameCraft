@@ -206,90 +206,34 @@ fun SettingsScreen(
                 FrameAiComingSoonCard()
             }
 
-            // ── Privacy, Cost & Daily Scan Limit ────────────────────────────
+            // ── Privacy & Cost Summary ──────────────────────────────────────
             item {
                 val limitLabel = if (state.dailyScanLimit <= 0) "∞" else state.dailyScanLimit.toString()
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(ElevatedCard)
                         .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                         .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = LockEmerald, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Zero EXIF/GPS upload · Direct HTTPS", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                            }
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "Scans today: ${state.scansToday} / $limitLabel · Est. spend: \$${"%.4f".format(state.totalEstimatedSpendUsd)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                            )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = LockEmerald, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Zero EXIF/GPS upload · Direct HTTPS", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                         }
-                        IconButton(onClick = { showWipeConfirmDialog = true }) {
-                            Icon(Icons.Rounded.DeleteSweep, contentDescription = "Wipe Keys", tint = DangerCoral)
-                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Scans today: ${state.scansToday} / $limitLabel · Est. spend: \$${"%.4f".format(state.totalEstimatedSpendUsd)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
                     }
-
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = GlassBorder)
-                    Spacer(Modifier.height(10.dp))
-
-                    Text(
-                        "Daily AI Scan Limit",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val limitOptions = listOf(10 to "10", 25 to "25", 50 to "50", 100 to "100", 0 to "Unlimited")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        limitOptions.forEach { (limitValue, label) ->
-                            val selected = if (limitValue == 0) state.dailyScanLimit <= 0 else state.dailyScanLimit == limitValue
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) ExoticSkyContainer else GlassPill)
-                                    .border(
-                                        1.dp,
-                                        if (selected) ExoticSky else GlassBorder,
-                                        RoundedCornerShape(10.dp),
-                                    )
-                                    .clickable {
-                                        scope.launch {
-                                            vault.updateScanSettings(
-                                                maxEdgePx = state.maxScanEdgePx,
-                                                jpegQuality = state.jpegQuality,
-                                                dailyCap = limitValue,
-                                            )
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) ExoticSky else TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+                    IconButton(onClick = { showWipeConfirmDialog = true }) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Wipe Keys", tint = DangerCoral)
                     }
                 }
             }

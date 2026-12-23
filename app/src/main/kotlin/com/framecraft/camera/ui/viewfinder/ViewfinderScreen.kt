@@ -114,6 +114,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -161,8 +162,11 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.framecraft.camera.AppPreferences
 import com.framecraft.camera.ui.theme.DarkChrome
 import com.framecraft.camera.ui.theme.ElevatedCard
 import com.framecraft.camera.ui.theme.ExoticAuraBrush
@@ -177,12 +181,14 @@ import com.framecraft.camera.ui.theme.LockEmerald
 import com.framecraft.camera.ui.theme.ObsidianBlack
 import com.framecraft.camera.ui.theme.TextPrimary
 import com.framecraft.camera.ui.theme.TextSecondary
+import com.framecraft.core.ai.CompositionCrop
 import com.framecraft.core.ai.CredentialVault
 import com.framecraft.core.ai.FrameSanitizer
 import com.framecraft.core.ai.ProviderCatalog
 import com.framecraft.core.ai.ProviderErrorKind
 import com.framecraft.core.ai.ProviderException
 import com.framecraft.core.ai.ProviderFactory
+import com.framecraft.core.ai.VisionJsonParser
 import com.framecraft.core.camera.AutoExposureReadout
 import com.framecraft.core.camera.CameraIntrinsics
 import com.framecraft.core.camera.HomographyEngine
@@ -209,8 +215,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 private val PORTRAIT_ASPECT_OPTIONS = listOf("3:4" to 0.75f, "4:5" to 0.8f, "1:1" to 1.0f, "9:16" to 0.5625f)
 private val LANDSCAPE_ASPECT_OPTIONS = listOf("4:3" to 1.3333f, "5:4" to 1.25f, "1:1" to 1.0f, "16:9" to 1.7778f)
-private const val PREF_NAME = "framecraft_ui_prefs"
-private const val KEY_SHUTTER_SOUND = "shutter_sound_enabled"
 private const val MIN_BOX_AREA = 0.02f
 
 private fun readDisplayRotation(context: Context): Int {
@@ -259,6 +263,7 @@ fun ViewfinderScreen(
     aspectIndex: Int,
     onAspectIndexChange: (Int) -> Unit,
     onCapturedFile: (File, Boolean, Float) -> Unit,
+    onOpenAiProviders: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
 ) {
@@ -266,7 +271,7 @@ fun ViewfinderScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val uiPrefs = remember { context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
+    val uiPrefs = remember { AppPreferences.prefs(context) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     val vaultState by vault.state.collectAsState(initial = null)
@@ -304,18 +309,34 @@ fun ViewfinderScreen(
     var lastBoundLensIsFront by remember { mutableStateOf<Boolean?>(null) }
     var hasFlashUnit by remember { mutableStateOf(false) }
     var flashSetting by remember { mutableStateOf(FlashSetting.OFF) }
-    var rawEnabled by remember { mutableStateOf(false) }
+    var rawEnabled by remember { mutableStateOf(uiPrefs.getBoolean(AppPreferences.KEY_RAW_ENABLED, false)) }
     var rawSupported by remember { mutableStateOf(false) }
     var rawProbedForLens by remember { mutableStateOf<Boolean?>(null) }
     var activeCaptureIsRawJpeg by remember { mutableStateOf(false) }
-    var timerSeconds by remember { mutableIntStateOf(0) }
+    var timerSeconds by remember { mutableIntStateOf(uiPrefs.getInt(AppPreferences.KEY_DEFAULT_TIMER, 0)) }
     var activeCountdown by remember { mutableIntStateOf(0) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     var showManualDial by remember { mutableStateOf(false) }
     var showPoseControls by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showGrid by remember { mutableStateOf(true) }
-    var shutterSoundEnabled by remember { mutableStateOf(uiPrefs.getBoolean(KEY_SHUTTER_SOUND, true)) }
+    var showGrid by remember { mutableStateOf(uiPrefs.getBoolean(AppPreferences.KEY_SHOW_GRID, true)) }
+    var shutterSoundEnabled by remember { mutableStateOf(uiPrefs.getBoolean(AppPreferences.KEY_SHUTTER_SOUND, true)) }
+    var hapticsEnabled by remember { mutableStateOf(uiPrefs.getBoolean(AppPreferences.KEY_HAPTICS_ENABLED, true)) }
+
+    // Re-sync camera prefs whenever returning from Settings
+    DisposableEffect(lifecycleOwner, uiPrefs) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                showGrid = uiPrefs.getBoolean(AppPreferences.KEY_SHOW_GRID, true)
+                shutterSoundEnabled = uiPrefs.getBoolean(AppPreferences.KEY_SHUTTER_SOUND, true)
+                hapticsEnabled = uiPrefs.getBoolean(AppPreferences.KEY_HAPTICS_ENABLED, true)
+                rawEnabled = uiPrefs.getBoolean(AppPreferences.KEY_RAW_ENABLED, false)
+                timerSeconds = uiPrefs.getInt(AppPreferences.KEY_DEFAULT_TIMER, 0)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var manualCaps by remember { mutableStateOf(ManualCameraCapabilities()) }
     var manualSettings by remember { mutableStateOf(ManualExposureSettings()) }
     var lastAeReadout by remember { mutableStateOf(AutoExposureReadout()) }
@@ -399,6 +420,12 @@ fun ViewfinderScreen(
     var autoZoomApplied by remember { mutableStateOf(false) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     var lastScanError by remember { mutableStateOf<String?>(null) }
+    var aiSuggestions by remember { mutableStateOf<List<CompositionCrop>>(emptyList()) }
+    var aiSuggestionIndex by remember { mutableIntStateOf(0) }
+    var lastScanOrientation by remember { mutableStateOf(Quaternion.IDENTITY) }
+    var lastScanAspect by remember { mutableFloatStateOf(0.75f) }
+    var lastScanRotationDeg by remember { mutableIntStateOf(0) }
+    var lastScanZoom by remember { mutableFloatStateOf(1f) }
     var showRetakeFlash by remember { mutableStateOf(false) }
     var wasAligned by remember { mutableStateOf(false) }
     val rectFilter = remember { RectOneEuroFilter() }
@@ -534,7 +561,7 @@ fun ViewfinderScreen(
                     maxZoom = maxZoom,
                 )
                 if (aligned && !wasAligned) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     wasAligned = true
                 } else if (!aligned) {
                     wasAligned = false
@@ -730,6 +757,54 @@ fun ViewfinderScreen(
         }
     }
 
+    fun applyAiSuggestion(index: Int, crops: List<CompositionCrop> = aiSuggestions): Boolean {
+        if (crops.isEmpty()) return false
+        val safeIdx = ((index % crops.size) + crops.size) % crops.size
+        val chosen = crops[safeIdx]
+        val snappedBox = VisionJsonParser.snapBoxToViewfinderAspect(chosen.box2d)
+        val rect = NormalizedRect.fromBox2d1000(snappedBox)
+            ?: NormalizedRect.fromBox2d1000(chosen.box2d)
+        if (rect == null || !rect.isValid(MIN_BOX_AREA)) return false
+        val virtW = 1000f
+        val virtH = virtW / lastScanAspect.coerceAtLeast(0.1f)
+        val hCatch = HomographyEngine.computeHomography(
+            intrinsics = CameraIntrinsics.fromSensor(virtW, virtH, sensorFocalMm, sensorWidthMm, sensorHeightMm),
+            fromOrientation = lastScanOrientation,
+            toOrientation = imuTracker.latestOrientation,
+            fromZoom = lastScanZoom,
+            toZoom = currentZoom,
+            isFrontCamera = isFrontCamera,
+            displayRotationDegrees = lastScanRotationDeg,
+        )
+        val projected = HomographyEngine.projectNormalizedRect(rect, virtW, virtH, hCatch) ?: rect
+        val targetZoom = LensZoomManager.recommendedZoomForBox(rect, lastScanZoom, minZoom, maxZoom)
+        aiSuggestionIndex = safeIdx
+        rectFilter.reset()
+        wasAligned = false
+        val initialTip = chosen.tip.ifBlank {
+            TrackingStateMachine.computeDirectionalCue(
+                rect = projected,
+                targetZoom = targetZoom,
+                currentZoom = currentZoom,
+                minZoom = minZoom,
+                maxZoom = maxZoom,
+            )
+        }
+        trackingState = TrackingState.TrackedLock(
+            anchorRect = rect,
+            projectedRect = projected,
+            anchorOrientation = lastScanOrientation,
+            anchorZoom = lastScanZoom,
+            targetZoom = targetZoom,
+            label = chosen.label,
+            tip = initialTip,
+            source = LockSource.CLOUD_AI,
+        )
+        trackingSessionId++
+        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        return true
+    }
+
     fun triggerAiScan() {
         if (showRetakeFlash || trackingState is TrackingState.Capturing || countdownJob?.isActive == true) return
         val state = vaultState ?: return
@@ -778,6 +853,8 @@ fun ViewfinderScreen(
         val scanBoxAspect = activeAspectOption.second
         val scanRotationDeg = displayRotationDegrees
         val scanTs = System.nanoTime()
+        aiSuggestions = emptyList()
+        aiSuggestionIndex = 0
         trackingState = TrackingState.ScanningAI(scanTs, scanOrientation)
         lastScanError = null
 
@@ -799,6 +876,8 @@ fun ViewfinderScreen(
                                     rotationDegrees = rotation,
                                     maxLongEdgePx = state.maxScanEdgePx,
                                     jpegQuality = state.jpegQuality,
+                                    targetAspectRatio = scanBoxAspect,
+                                    mirrorHorizontal = isFrontCamera,
                                 )
                             }.getOrElse { err ->
                                 trackingState = TrackingState.Idle
@@ -812,49 +891,22 @@ fun ViewfinderScreen(
                             val result = provider.scanScene(sanitized, scanAspectLabel, zoomStops)
                             result.onSuccess { res ->
                                 vault.recordScanUsage(res.estimatedCostUsd, LocalDate.now().toEpochDay())
-                                val best = res.crops.first()
-                                val rect = NormalizedRect.fromBox2d1000(best.box2d)
-                                if (rect == null || !rect.isValid(MIN_BOX_AREA)) {
+                                lastScanOrientation = scanOrientation
+                                lastScanAspect = scanBoxAspect
+                                lastScanRotationDeg = scanRotationDeg
+                                lastScanZoom = currentZoom
+                                val validCrops = res.crops.filter { c ->
+                                    val r = NormalizedRect.fromBox2d1000(VisionJsonParser.snapBoxToViewfinderAspect(c.box2d))
+                                        ?: NormalizedRect.fromBox2d1000(c.box2d)
+                                    r != null && r.isValid(MIN_BOX_AREA)
+                                }
+                                if (validCrops.isEmpty() || !applyAiSuggestion(0, validCrops)) {
+                                    aiSuggestions = emptyList()
                                     trackingState = TrackingState.Idle
                                     lastScanError = "Couldn't read framing box — try drawing your own!"
                                     return@onSuccess
                                 }
-                                val virtW = 1000f
-                                val virtH = virtW / scanBoxAspect
-                                val hCatch = HomographyEngine.computeHomography(
-                                    intrinsics = CameraIntrinsics.fromSensor(virtW, virtH, sensorFocalMm, sensorWidthMm, sensorHeightMm),
-                                    fromOrientation = scanOrientation,
-                                    toOrientation = imuTracker.latestOrientation,
-                                    fromZoom = currentZoom,
-                                    toZoom = currentZoom,
-                                    isFrontCamera = isFrontCamera,
-                                    displayRotationDegrees = scanRotationDeg,
-                                )
-                                val projected = HomographyEngine.projectNormalizedRect(rect, virtW, virtH, hCatch) ?: rect
-                                val targetZoom = LensZoomManager.recommendedZoomForBox(rect, currentZoom, minZoom, maxZoom)
-                                rectFilter.reset()
-                                wasAligned = false
-                                val initialTip = best.tip.ifBlank {
-                                    TrackingStateMachine.computeDirectionalCue(
-                                        rect = projected,
-                                        targetZoom = targetZoom,
-                                        currentZoom = currentZoom,
-                                        minZoom = minZoom,
-                                        maxZoom = maxZoom,
-                                    )
-                                }
-                                trackingState = TrackingState.TrackedLock(
-                                    anchorRect = rect,
-                                    projectedRect = projected,
-                                    anchorOrientation = scanOrientation,
-                                    anchorZoom = currentZoom,
-                                    targetZoom = targetZoom,
-                                    label = best.label,
-                                    tip = initialTip,
-                                    source = LockSource.CLOUD_AI,
-                                )
-                                trackingSessionId++
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                aiSuggestions = validCrops
                             }.onFailure { err ->
                                 trackingState = TrackingState.Idle
                                 if (err is ProviderException) {
@@ -899,7 +951,7 @@ fun ViewfinderScreen(
     fun executeCaptureNow() {
         val capture = imageCaptureRef ?: return
         trackingState = TrackingState.Capturing
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         triggerShutterEffects()
         val tempFile = File(context.cacheDir, "fc_cap_${System.currentTimeMillis()}.jpg")
         val jpegOpts = ImageCapture.OutputFileOptions.Builder(tempFile).build()
@@ -1002,7 +1054,7 @@ fun ViewfinderScreen(
             countdownJob = null
             activeCountdown = 0
             trackingState = TrackingState.Idle
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             return
         }
         if (imageCaptureRef == null) return
@@ -1010,7 +1062,7 @@ fun ViewfinderScreen(
             countdownJob = scope.launch {
                 for (sec in timerSeconds downTo 1) {
                     activeCountdown = sec
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     countdownPulseScale.snapTo(1.24f)
                     countdownPulseScale.animateTo(0.94f, tween(durationMillis = 820, easing = FastOutSlowInEasing))
                     delay(180)
@@ -1266,10 +1318,16 @@ fun ViewfinderScreen(
                 border = BorderStroke(1.dp, GlassBorder),
             ) {
                 DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ExoticOrchid, modifier = Modifier.size(18.dp)) },
+                    text = { Text("AI Providers", color = TextPrimary) },
+                    onClick = { showOverflowMenu = false; onOpenAiProviders() },
+                )
+                DropdownMenuItem(
                     leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = ExoticSky, modifier = Modifier.size(18.dp)) },
-                    text = { Text("AI Providers & Settings", color = TextPrimary) },
+                    text = { Text("Settings", color = TextPrimary) },
                     onClick = { showOverflowMenu = false; onOpenSettings() },
                 )
+                HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 4.dp))
                 DropdownMenuItem(
                     leadingIcon = {
                         Icon(
@@ -1280,7 +1338,12 @@ fun ViewfinderScreen(
                         )
                     },
                     text = { Text(if (showGrid) "Hide Rule-of-Thirds Grid" else "Show Rule-of-Thirds Grid", color = TextPrimary) },
-                    onClick = { showGrid = !showGrid; showOverflowMenu = false },
+                    onClick = {
+                        val next = !showGrid
+                        showGrid = next
+                        uiPrefs.edit().putBoolean(AppPreferences.KEY_SHOW_GRID, next).apply()
+                        showOverflowMenu = false
+                    },
                 )
                 DropdownMenuItem(
                     leadingIcon = {
@@ -1295,7 +1358,7 @@ fun ViewfinderScreen(
                     onClick = {
                         val next = !shutterSoundEnabled
                         shutterSoundEnabled = next
-                        uiPrefs.edit().putBoolean(KEY_SHUTTER_SOUND, next).apply()
+                        uiPrefs.edit().putBoolean(AppPreferences.KEY_SHUTTER_SOUND, next).apply()
                         showOverflowMenu = false
                     },
                 )
@@ -1310,7 +1373,12 @@ fun ViewfinderScreen(
                             )
                         },
                         text = { Text(if (rawEnabled) "Disable RAW+JPEG" else "Enable RAW+JPEG (DNG)", color = TextPrimary) },
-                        onClick = { rawEnabled = !rawEnabled; showOverflowMenu = false },
+                        onClick = {
+                            val next = !rawEnabled
+                            rawEnabled = next
+                            uiPrefs.edit().putBoolean(AppPreferences.KEY_RAW_ENABLED, next).apply()
+                            showOverflowMenu = false
+                        },
                     )
                 }
             }
@@ -1465,7 +1533,7 @@ fun ViewfinderScreen(
                             scanJob?.cancel()
                             trackingState = TrackingState.Idle
                             lastScanError = null
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         else -> triggerAiScan()
                     }
@@ -1576,6 +1644,7 @@ fun ViewfinderScreen(
                         rollDegreesProvider = { rollDegreesState.value },
                         onDrawStart = { r ->
                             isAdjustingLockedBox = false
+                            aiSuggestions = emptyList()
                             trackingState = TrackingState.DrawingManual(r)
                         },
                         onDrawUpdate = { r -> trackingState = TrackingState.DrawingManual(r) },
@@ -1602,7 +1671,7 @@ fun ViewfinderScreen(
                                     source = LockSource.MANUAL_DRAW,
                                 )
                                 trackingSessionId++
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             } else {
                                 trackingState = TrackingState.Idle
                             }
@@ -1678,14 +1747,15 @@ fun ViewfinderScreen(
                                 source = source,
                             )
                             trackingSessionId++
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
                         onDoubleTapReset = {
                             isAdjustingLockedBox = false
+                            aiSuggestions = emptyList()
                             scanJob?.cancel()
                             trackingState = TrackingState.Idle
                             lastScanError = null
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
                         onTapToFocus = { offset -> triggerTapToFocus(offset, vfWidthPx, vfHeightPx) },
                         onPinchZoom = { zoomFactor ->
@@ -1925,28 +1995,53 @@ fun ViewfinderScreen(
             }
 
             // Landscape coaching hint pill anchored on outer center stage so it stays unclipped on 1:1
+            val showAiCycleChip = aiSuggestions.size > 1 && (
+                (trackingState as? TrackingState.TrackedLock)?.source == LockSource.CLOUD_AI ||
+                    (trackingState as? TrackingState.AlignedReady)?.source == LockSource.CLOUD_AI
+                )
             if (isLandscape && hasCameraPermission && !hasBottomOverlayBar) {
-                Text(
-                    text = hintText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.sp,
-                    color = when (trackingState) {
-                        is TrackingState.AlignedReady -> LockEmerald
-                        is TrackingState.DrawingManual, is TrackingState.TrackedLock -> ExoticSky
-                        else -> if (lastScanError != null) ExoticOrchid else TextSecondary
-                    },
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black.copy(alpha = 0.58f))
-                        .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = when (trackingState) {
+                            is TrackingState.AlignedReady -> LockEmerald
+                            is TrackingState.DrawingManual, is TrackingState.TrackedLock -> ExoticSky
+                            else -> if (lastScanError != null) ExoticOrchid else TextSecondary
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                    if (showAiCycleChip) {
+                        Text(
+                            text = "${aiSuggestionIndex + 1}/${aiSuggestions.size} ›",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ExoticSky,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .border(1.dp, ExoticSky.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                                .clickable { applyAiSuggestion(aiSuggestionIndex + 1) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -2094,19 +2189,44 @@ fun ViewfinderScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Coaching Prompt Line
-                Text(
-                    text = hintText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when (trackingState) {
-                        is TrackingState.AlignedReady -> LockEmerald
-                        is TrackingState.DrawingManual, is TrackingState.TrackedLock -> ExoticSky
-                        else -> if (lastScanError != null) ExoticOrchid else TextSecondary
-                    },
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                )
+                // Coaching Prompt Line (+ optional AI view switcher pill when multiple suggestions exist)
+                val showPortraitAiCycle = aiSuggestions.size > 1 && (
+                    (trackingState as? TrackingState.TrackedLock)?.source == LockSource.CLOUD_AI ||
+                        (trackingState as? TrackingState.AlignedReady)?.source == LockSource.CLOUD_AI
+                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                ) {
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when (trackingState) {
+                            is TrackingState.AlignedReady -> LockEmerald
+                            is TrackingState.DrawingManual, is TrackingState.TrackedLock -> ExoticSky
+                            else -> if (lastScanError != null) ExoticOrchid else TextSecondary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (showPortraitAiCycle) {
+                        Text(
+                            text = "${aiSuggestionIndex + 1}/${aiSuggestions.size} Next ›",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ExoticSky,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ExoticSkyContainer)
+                                .border(1.dp, ExoticSky.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .clickable { applyAiSuggestion(aiSuggestionIndex + 1) }
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
 
                 Spacer(Modifier.height(10.dp))
 
@@ -2184,7 +2304,7 @@ fun ViewfinderScreen(
                     Button(
                         onClick = {
                             aiOnboardingPrompt = null
-                            if (prompt.retryScan) triggerAiScan() else onOpenSettings()
+                            if (prompt.retryScan) triggerAiScan() else onOpenAiProviders()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ExoticSky, contentColor = ObsidianBlack),
                         modifier = Modifier.weight(1f),
